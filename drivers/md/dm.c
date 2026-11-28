@@ -1374,7 +1374,15 @@ void dm_submit_bio_remap(struct bio *clone, struct bio *tgt_clone)
 
 	trace_block_bio_remap(tgt_clone, disk_devt(io->md->disk),
 			      tio->old_sector);
-	submit_bio_noacct(tgt_clone);
+	/* 7.1's submit_bio_checks() rejects a crypt-context bio unless the
+	 * target device supports that config natively.  dm-default-key must
+	 * run the blk-crypto fallback itself (fscrypt does this at the fs
+	 * layer) when the underlying device has no inline encryption support.
+	 */
+	if (bio_has_crypt_ctx(tgt_clone))
+		blk_crypto_submit_bio(tgt_clone);
+	else
+		submit_bio_noacct(tgt_clone);
 }
 EXPORT_SYMBOL_GPL(dm_submit_bio_remap);
 

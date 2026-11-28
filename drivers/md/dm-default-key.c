@@ -24,6 +24,8 @@
 
 #include <linux/blk-crypto.h>
 #include <linux/device-mapper.h>
+#include <linux/blkdev.h>
+#include "dm-core.h"
 #include <linux/hex.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -274,11 +276,6 @@ static int default_key_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 		goto bad;
 	}
 
-	pr_err("H71-DMKEY ctr: cipher=%s keylen=%u iv_offset=%llu start=%llu "
-	       "sector_size=%u hw_wrapped=%d max_dun=%llu len=%llu\n",
-	       dkc->cipher_string, raw_key_size, dkc->iv_offset, dkc->start,
-	       dkc->sector_size, dkc->is_hw_wrapped, dkc->max_dun,
-	       (unsigned long long)ti->len);
 
 	ti->num_flush_bios = 1;
 
@@ -294,6 +291,7 @@ out:
 	memzero_explicit(raw_key, sizeof(raw_key));
 	return err;
 }
+
 
 static int default_key_map(struct dm_target *ti, struct bio *bio)
 {
@@ -326,18 +324,12 @@ static int default_key_map(struct dm_target *ti, struct bio *bio)
 	 * bio_should_skip_dm_default_key() expressed exactly this).
 	 */
 	if (bio_has_crypt_ctx(bio) || !bio_has_data(bio)) {
-		if (unlikely(printk_ratelimit()))
-			pr_err("H71-DMKEY skip: crypt_ctx=%d data=%d sector=%llu\n",
-			       bio_has_crypt_ctx(bio), bio_has_data(bio),
-			       (unsigned long long)bio->bi_iter.bi_sector);
 		return DM_MAPIO_REMAPPED;
 	}
 
 	/* Calculate the DUN and enforce data-unit (crypto sector) alignment. */
 	dun[0] = dkc->iv_offset + sector_in_target; /* 512-byte sectors */
 	if (dun[0] & ((dkc->sector_size >> SECTOR_SHIFT) - 1)) {
-		pr_err("H71-DMKEY KILL misaligned: dun=%llu sector_size=%u\n",
-		       dun[0], dkc->sector_size);
 		return DM_MAPIO_KILL;
 	}
 	dun[0] >>= dkc->sector_bits - SECTOR_SHIFT; /* crypto sectors */
@@ -347,13 +339,10 @@ static int default_key_map(struct dm_target *ti, struct bio *bio)
 	 * correctly, but be safe.
 	 */
 	if (WARN_ON_ONCE(dun[0] > dkc->max_dun)) {
-		pr_err("H71-DMKEY KILL max_dun: dun=%llu max=%llu\n",
-		       dun[0], dkc->max_dun);
 		return DM_MAPIO_KILL;
 	}
 
 	bio_crypt_set_ctx(bio, &dkc->key, dun, GFP_NOIO);
-
 	return DM_MAPIO_REMAPPED;
 }
 
